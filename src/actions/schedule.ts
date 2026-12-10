@@ -13,6 +13,7 @@ import {
 import { toUserSettingsView } from "@/lib/settings";
 import type { Json } from "@/lib/supabase/database.types";
 import { createClient } from "@/lib/supabase/server";
+import { syncCertificationProgressAndTrophy } from "@/lib/goals-sync";
 
 export type ScheduleActionResult = {
   ok: boolean;
@@ -374,9 +375,83 @@ export async function toggleScheduleBlockDone(input: {
         }
       }
     }
+    
+    // 学習ブロック（desk_study / commute_train_study / study_session）をプライマリ資格へ自動同期
+    if (
+      target.type === "desk_study" ||
+      target.type === "commute_train_study" ||
+      target.type === "study_session"
+    ) {
+      const { data: primaryCert } = await supabase
+        .from("certifications")
+        .select("id")
+        .eq("user_id", userId)
+        .eq("is_primary", true)
+        .maybeSingle();
+
+      if (primaryCert) {
+        const studyType =
+        target.type === "desk_study"
+          ? "desk"
+          : target.type === "commute_train_study"
+          ? "commute"
+          : "session";
+        const autoMemo = `[カレンダー自動] ${target.startTime}-${target.endTime} ${target.label}`;
+        const durationMin = Math.max(1, target.endMin - target.startMin);
+
+        if (nextDone) {
+          const { data: existingStudyLog } = await supabase
+            .from("study_logs")
+            .select("id")
+            .eq("user_id", userId)
+            .eq("certification_id", primaryCert.id)
+            .eq("study_date", input.date)
+            .eq("memo", autoMemo)
+            .maybeSingle();
+
+          if (!existingStudyLog) {
+            await supabase.from("study_logs").insert({
+              user_id: userId,
+              certification_id: primaryCert.id,
+              study_date: input.date,
+              duration_minutes: durationMin,
+              study_type: studyType,
+              memo: autoMemo,
+            });
+          }
+
+          const syncRes = await syncCertificationProgressAndTrophy({
+            supabase,
+            userId,
+            certificationId: primaryCert.id,
+            referenceDateYmd: input.date,
+          });
+
+          notice = syncRes.awardedWeeklyTrophy
+            ? `学習 ${durationMin}分をメイン資格へ自動記録しました！トロフィー「学習ペースキープ」を獲得しました！`
+            : `学習 ${durationMin}分をメイン資格のログへ自動記録しました。`;
+        } else {
+          await supabase
+            .from("study_logs")
+            .delete()
+            .eq("user_id", userId)
+            .eq("certification_id", primaryCert.id)
+            .eq("study_date", input.date)
+            .eq("memo", autoMemo);
+
+          await syncCertificationProgressAndTrophy({
+            supabase,
+            userId,
+            certificationId: primaryCert.id,
+            referenceDateYmd: input.date,
+          });
+        }
+      }
+    }
 
     revalidatePath("/");
     revalidatePath("/settings");
+    revalidatePath("/goals");
     return { ok: true, notice };
   } catch (err) {
     return {

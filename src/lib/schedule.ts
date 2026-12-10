@@ -140,23 +140,30 @@ export async function computeDayScheduleFromDb(params: {
   const prev2 = addDaysYmd(date, -2);
   const prev3 = addDaysYmd(date, -3);
 
-  const [prevScheduleRes, recentStrengthRes] = await Promise.all([
-    params.prevDayHasStudySessionOverride === undefined
-      ? supabase
-          .from("daily_schedules")
-          .select("has_study_session")
-          .eq("user_id", userId)
-          .eq("schedule_date", prev1)
-          .maybeSingle()
-      : Promise.resolve({ data: null }),
-    supabase
-      .from("workout_logs")
-      .select("workout_date, strength_slot_index")
-      .eq("user_id", userId)
-      .eq("category", "strength")
-      .eq("status", "completed")
-      .in("workout_date", [prev1, prev2, prev3]),
-  ]);
+  const [prevScheduleRes, recentStrengthRes, primaryCertRes] =
+    await Promise.all([
+      params.prevDayHasStudySessionOverride === undefined
+        ? supabase
+            .from("daily_schedules")
+            .select("has_study_session")
+            .eq("user_id", userId)
+            .eq("schedule_date", prev1)
+            .maybeSingle()
+        : Promise.resolve({ data: null }),
+      supabase
+        .from("workout_logs")
+        .select("workout_date, strength_slot_index")
+        .eq("user_id", userId)
+        .eq("category", "strength")
+        .eq("status", "completed")
+        .in("workout_date", [prev1, prev2, prev3]),
+      supabase
+        .from("certifications")
+        .select("holiday_target_minutes")
+        .eq("user_id", userId)
+        .eq("is_primary", true)
+        .maybeSingle(),
+    ]);
 
   const prevDayHasStudySession =
     params.prevDayHasStudySessionOverride ??
@@ -195,6 +202,11 @@ export async function computeDayScheduleFromDb(params: {
     coreDurationMin: settings.coreWorkoutMin,
   });
 
+  const holidayStudyTargetMin =
+    primaryCertRes.data && primaryCertRes.data.holiday_target_minutes > 0
+      ? primaryCertRes.data.holiday_target_minutes
+      : undefined;
+
   const generated = generateDailySchedule({
     date,
     settings,
@@ -204,6 +216,7 @@ export async function computeDayScheduleFromDb(params: {
     prevDayHasStudySession,
     prevDayWasLegsWorkout,
     assignedEveningWorkout: eveningWorkout,
+    holidayStudyTargetMin,
   });
 
   return {

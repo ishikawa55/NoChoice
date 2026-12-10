@@ -30,6 +30,9 @@ export default async function AppLayout({
               <Link href="/" className="hover:text-foreground">
                 カレンダー
               </Link>
+              <Link href="/goals" className="hover:text-foreground">
+                目標・資格
+              </Link>
               <Link href="/settings" className="hover:text-foreground">
                 基本設定
               </Link>
